@@ -1,0 +1,18 @@
+deploy-pages:
+  stage: deploy
+  image: node:22-alpine
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+  script:
+    - node --check game.js
+    - node --check sound.js
+    - mkdir -p public
+    - cp index.html style.css game.js sound.js FONT-LICENSE.txt MELO-LICENSE.txt public/
+    - cp -R assets public/
+    - test -s public/index.html
+    - test -s public/assets/grove.webp
+    - test -s public/assets/voice/start.mp3
+  pages: true
+  artifacts:
+    paths:
+      - public

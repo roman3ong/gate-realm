@@ -1,0 +1,30 @@
+<!doctype html><html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<link rel="icon" href="assets/portals0.webp">
+<title>万门之主 · 森林守卫战</title>
+<link rel="stylesheet" href="style.css"></head>
+<body><main id="game">
+<div id="land"><div id="map"></div><canvas id="field" width="1817" height="866"></canvas><div id="pads"></div><canvas id="fx" width="1817" height="866"></canvas><div id="castle"></div></div>
+<div class="hud">
+<button class="profile wood" data-act="map" aria-label="关卡地图">
+<div class="portrait"><img src="assets/loot0.webp"></div>
+<span id="location"></span>
+<div class="lifebar"><i id="life"></i><b id="hp"></b><span class="heart">♥</span></div></button>
+<button id="wave" class="wood" data-act="waves"><div id="round"></div><div id="pips"></div><div id="phase"></div></button>
+<div class="right">
+<button id="wallet" class="wood" data-act="forge"><img src="assets/loot4.webp"><span id="money"></span></button>
+<button id="speed" class="square wood" data-act="speed" aria-label="切换战斗速度">1×</button>
+<button class="square wood" data-act="help" aria-label="玩法说明">?</button>
+<button id="pause" class="square wood" data-act="pause" aria-label="暂停与设置"><i></i><i></i></button>
+</div></div>
+<div id="hint"></div>
+<button id="ultimate" data-act="power"><div id="aura"><span>✦</span></div><span id="ulttxt"></span></button>
+<div id="dock"><div id="menu">
+<button data-act="map"><img src="assets/loot3.webp">关卡</button>
+<button data-act="forge"><img src="assets/loot1.webp">养成<b id="red"></b></button></div>
+<div id="hand"></div>
+<div id="act"><div class="bar"><span class="bolt"></span><b id="points"></b><div id="energy"></div></div><button id="end" class="gold" data-act="end"><img src="assets/loot2.webp"><span>结束回合</span></button></div>
+</div>
+<div id="panel"></div><div id="banner"></div><div id="modal"></div><div id="toast"></div>
+</main>
+<script src="sound.js"></script><script src="game.js"></script></body></html>

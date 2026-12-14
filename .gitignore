@@ -1,0 +1,8 @@
+/public/
+/node_modules/
+/GateRealm.html
+/*.zip
+/win.jpg
+/portrait.jpg
+/generated_images/
+/.env*
