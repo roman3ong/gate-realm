@@ -17,5 +17,21 @@
 - 美术为本游戏生成的原创场景、角色与图标。旋律为本游戏编写，由 FluidSynth 和 TimGM6mb 音色渲染。中文台词采用 MeloTTS 模型通过 sherpa-onnx 合成。字库使用 Noto Sans SC。附带相关许可文件。
 - 自动测试需要 Node.js、Playwright 和 Chromium。启动 3000 端口的本地服务器后，运行 `node test.cjs` 或 `node test.cjs GateRealm.html`。近战专项回归使用 `node melee.test.cjs`，可通过 GAME_URL 指定页面地址。可以用 CHROME_PATH 指向已有的 Chromium 可执行文件。
 
-## GitLab Pages
-仓库根目录的 `.gitlab-ci.yml` 在默认分支更新时自动部署。需要 GitLab 17.9 或更高版本、已启用的 Pages 和可用的 CI Runner。运行时静态文件及许可声明会复制到 `public/`，不需要在流水线中配置个人令牌。可在 GitLab 项目的 **Deploy → Pages** 查看部署地址，在项目设置中管理 Pages 访问权限。相对资源路径适用于项目子目录。
+## 推送到 GitHub
+
+新项目使用空仓库。创建时留空 README、许可证和 .gitignore，复制仓库的 HTTPS 地址。
+如果下载了 GateRealm.bundle，在下载目录中执行以下命令，把第三行的地址换成目标仓库地址。
+
+```sh
+git clone --branch main GateRealm.bundle gate-realm
+cd gate-realm
+git remote set-url origin https://github.com/roman3ong/gate-realm.git
+git push -u origin main
+```
+
+## GitHub Pages
+
+本项目是静态网页，入口为根目录的 `index.html`，资源均使用相对路径。`.nojekyll` 让 GitHub Pages 直接提供静态文件。
+要发布游戏，在独立仓库的 **Settings → Pages** 选择 **Deploy from a branch**，分支选择 **main**、目录选择 **/ (root)**，点击 **Save**。以后推送 main 会自动更新。部署完成后，使用该页面提供的 **Visit site** 链接。
+
+仅推送源码无需开启 Pages。GitHub Free 的个人账号需要公开仓库才能使用 Pages。启用前确认发布范围，Pages 站点及发布目录中的文件可能公开可见。
