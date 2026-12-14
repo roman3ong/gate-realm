@@ -80,6 +80,7 @@ button:disabled {
 }
 #field,
 #fx {
+  z-index: 2;
   pointer-events: none;
 }
 #land:after {

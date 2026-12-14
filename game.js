@@ -8,7 +8,7 @@ const how = [
   '把范围内的敌人送回上游，造成空间伤害。每只敌人每回合只传送一次。',
   '令范围内的敌人停步并受伤。可切换加速，让最近的非时光门多发动一次。',
   '把周围敌人吸到门前，造成范围伤害。吞噬残血小怪，每吞噬一只伤害提升 5%。',
-  '每回合召唤幼龙，逆向迎敌。驻场 4 回合，途经进化门可变身。',
+  '每回合召唤幼龙，每条拦住一名敌人。驻场 4 回合，交战中延至战斗结束。',
   '拦住经过的敌人并反击。每层门抵挡一次，下一回合恢复。魔王会撞碎两层。',
   '让附近幼龙进化，同时以翡翠能量攻击敌军。每条龙可在每扇门进化一次。',
 ]
@@ -102,6 +102,7 @@ let chosen = -1,
   paused = false,
   clock = 0,
   particles = [],
+  fallen = [],
   currentTab = 0,
   fid = 0,
   chapter = 0,
@@ -286,6 +287,7 @@ function start(level) {
   if (has(0)) s.gates[9] = gate(4)
   incoming()
   particles = []
+  fallen = []
   hide()
   clear()
   save()
@@ -424,14 +426,46 @@ function emit(pos, color, label = '', to = null, n = 14) {
   particles.push({ pos, color, label, to, n, start: clock })
 }
 function move(unit, d, dur = 480) {
+  delete unit.slot
   unit.from = unit.d
   unit.d = clamp(d, 0, 30)
   unit.t = clock
   unit.dur = dur
 }
 function pos(u) {
-  return at(u.t != null ? u.from + (u.d - u.from) * clamp((clock - u.t) / u.dur, 0, 1) : u.d, u.off)
+  const progress = u.t == null ? 1 : clamp((clock - u.t) / u.dur, 0, 1)
+  const [x, y] = at(progress === 1 ? u.d : u.from + (u.d - u.from) * progress, u.off)
+  if (!u.slot) return [x, y]
+  return [x + u.slot[0] * progress, y + u.slot[1] * progress]
 }
+
+// Stagger close duels across the road without changing simulation distances.
+function arrangeDuels(pairs) {
+  const groups = []
+  for (const [u, a] of pairs) {
+    if (u.slot && a.slot) continue
+    const middle = (u.d + a.d) / 2
+    let group = groups.find((g) => Math.abs(g.middle - middle) < 1.75)
+    if (!group) {
+      group = { middle, units: [] }
+      groups.push(group)
+    }
+    group.units.push([u, a])
+  }
+  for (const { units } of groups) {
+    units.forEach(([u, a], idx) => {
+      const [cx, cy] = at((u.d + a.d) / 2)
+      const row = units.length === 1 ? 0 : idx % 2 === 0 ? -1 : 1
+      const spread = Math.ceil(idx / 2) * 12
+      const gap = u.u === 2 ? 62 : 45
+      for (const unit of [u, a]) {
+        const [x, y] = at(unit.d, unit.off)
+        unit.slot = [cx + (unit === u ? -gap : gap) - x - spread, cy + row * 34 - y]
+      }
+    })
+  }
+}
+const unitHeights = [63, 81, 130, 57, 75, 98]
 let lastTime = 0
 function render(time) {
   let delta = Math.min(75, time - lastTime)
@@ -524,13 +558,13 @@ function render(time) {
     let key = Math.round(x / 82) + '-' + Math.round(y / 70) + '-' + (u.u >= 3)
     let z = buckets[key] || 0
     buckets[key] = z + 1
-    if (z > 0) {
+    if (!u.slot && z > 0) {
       x += ((z % 5) - 1.8) * 21
       y -= (z % 3) * 11 + Math.floor(z / 5) * 14
     }
     let im = sheet[u.u]
     if (!im.naturalWidth) continue
-    let h = [63, 81, 130, 57, 75, 98][u.u],
+    let h = unitHeights[u.u],
       w = (h * im.naturalWidth) / im.naturalHeight
     if (s.allies.length > 12 && u.u > 2) {
       h *= 0.77
@@ -542,7 +576,12 @@ function render(time) {
     c.fillStyle = '#40211366'
     c.fill()
     y -= h + 4 + Math.abs(bounce) * (busy ? 10 : 3) + (u.u > 2 ? 8 : 0)
-    if (u.flash != null && clock - u.flash < 125) c.filter = 'brightness(2)'
+    const windup = u.swing == null ? 1 : clamp((clock - u.swing) / 320, 0, 1)
+    const knock = u.flash == null ? 1 : clamp((clock - u.flash) / 205, 0, 1)
+    const direction = u.u < 3 ? 1 : -1
+    x += direction * (15 * Math.sin(windup * Math.PI) - 12 * Math.sin(knock * Math.PI))
+    y -= Math.sin(windup * Math.PI) * 7
+    if (knock < 0.55) c.filter = 'brightness(2)'
     c.drawImage(im, x - w / 2, y, w, h)
     c.filter = 'none'
     let l = w * 0.64
@@ -552,6 +591,36 @@ function render(time) {
     c.fill()
     c.fillStyle = u.u > 2 ? '#5bffb6' : u.stop ? '#7dfaff' : '#ff5444'
     c.fillRect(x - l / 2, y - 9, (l * u.hp) / u.max, 5)
+  }
+  // Show a small gold cross between active opponents, including during planning.
+  for (const u of s.foes) {
+    if (!u.opponent || u.hp <= 0 || (u.t != null && clock - u.t < u.dur)) continue
+    const a = s.allies.find((a) => a.id === u.opponent && a.hp > 0)
+    if (!a) continue
+    const [x, y] = pos(u),
+      [X, Y] = pos(a)
+    const cx = (x + X) / 2,
+      cy = (y + Y) / 2 - 41
+    circ(fx, cx, cy, 15, '#48211ecc')
+    for (const sign of [-1, 1]) {
+      beam(fx, cx - 8, cy - 8 * sign, cx + 8, cy + 8 * sign, '#ffda70', 5)
+      beam(fx, cx - 8, cy - 8 * sign, cx + 8, cy + 8 * sign, '#fff9db', 2)
+    }
+  }
+  fallen = fallen.filter((e) => clock - e.start < 380)
+  for (const e of fallen) {
+    const im = sheet[e.unit]
+    if (!im.naturalWidth) continue
+    const progress = (clock - e.start) / 380,
+      side = e.unit < 3 ? -1 : 1
+    const h = unitHeights[e.unit],
+      w = (h * im.naturalWidth) / im.naturalHeight
+    c.save()
+    c.globalAlpha = 1 - progress
+    c.translate(e.point[0] + side * progress * 30, e.point[1] - h * 0.5 - Math.sin(progress * Math.PI) * 24)
+    c.rotate(side * progress * 1.45)
+    c.drawImage(im, -w / 2, -h / 2, w, h)
+    c.restore()
   }
   for (let e of particles) {
     let a = Math.min(1, (clock - e.start) / 880),
@@ -609,9 +678,12 @@ function hurt(u, dmg) {
   u.hp -= Math.round(dmg)
   u.flash = clock
   if (u.hp <= 0) {
-    s.kills++
-    charge(2)
-    emit(pos(u), '#ff9929', '', null, 8)
+    if (u.u < 3) {
+      s.kills++
+      charge(2)
+    }
+    fallen.push({ unit: u.u, point: pos(u), start: clock })
+    emit(pos(u), u.u < 3 ? '#ff9929' : '#79dcff', '', null, 8)
   }
 }
 function spawn(d, stage = 3, mult = 1) {
@@ -753,6 +825,131 @@ function fire(g, i) {
   }
   return hit
 }
+// Units travel along the same path in opposite directions. Process contacts in
+// time order so a dragon in front of a wall never consumes that wall's charge.
+function march() {
+  const foes = living()
+  const dragons = s.allies.filter((a) => a.hp > 0)
+  const walls = gates().filter(([g]) => g.t === 4)
+  const events = [],
+    stopped = new Set(),
+    pairs = []
+  const speed = (u) =>
+    u.stop ? 0 : u.u === 2 ? 3 : u.u === 1 ? 4 : [2, 6].includes(((s.level - 1) % 10) + 1) ? 6 : 5
+  const bind = (u, a) => {
+    u.opponent = a.id
+    pairs.push([u, a])
+    stopped.add(a)
+    stopped.add(u)
+  }
+  // Existing duels have priority over reinforcements. Forced displacement
+  // breaks a lock. The opponent id also survives a save/reload.
+  for (const u of foes) {
+    const a = dragons.find((a) => a.id === u.opponent)
+    delete u.opponent
+    if (a && !stopped.has(a) && u.t == null && a.d >= u.d && a.d - u.d <= 1.6) bind(u, a)
+  }
+  for (const unit of [...foes, ...dragons]) {
+    if (!stopped.has(unit)) delete unit.slot
+  }
+  for (const u of foes) {
+    if (stopped.has(u)) continue
+    const v = speed(u)
+    for (const [g, i] of walls) {
+      const gap = sites[i][2] - u.d
+      if (v && gap >= 0 && gap <= v) events.push({ t: gap / v, u, g, i })
+    }
+    for (const a of dragons) {
+      if (stopped.has(a) || a.d < u.d) continue
+      const reach = u.u === 2 ? 1.55 : 1.08
+      const t = Math.max(0, (a.d - u.d - reach) / (v + 4))
+      if (t <= 1) events.push({ t, u, a })
+    }
+  }
+  events.sort((a, b) => a.t - b.t || b.u.d - a.u.d)
+  let clash = false
+  for (const { t, u, a, g, i } of events) {
+    if (stopped.has(u)) continue
+    if (a) {
+      if (stopped.has(a)) continue
+      bind(u, a)
+      move(u, u.d + speed(u) * t, Math.max(1, 920 * t))
+      move(a, a.d - 4 * t, Math.max(1, 920 * t))
+    } else if (g.blocks > 0) {
+      const d = sites[i][2],
+        pair = s.gates[i].pair
+      stopped.add(u)
+      move(u, Math.max(u.d, d - 0.2), Math.max(1, 920 * t))
+      g.blocks -= u.u === 2 ? 2 : 1
+      g.used++
+      profile.used[4]++
+      charge(2)
+      clash = true
+      if (branch(g, 2) || pair === '34') spawn(d, 4)
+      u.wallDmg = 32 * g.damage * (pair === '24' ? 1.5 : 1)
+    }
+  }
+  for (const u of foes) if (!stopped.has(u)) move(u, u.d + speed(u), 920)
+  for (const a of dragons) if (!stopped.has(a)) move(a, a.d - 4, 920)
+  arrangeDuels(pairs)
+  return { pairs, clash }
+}
+
+async function melee(pairs) {
+  // Exchange simultaneous blows. A free dragon may assist a nearby duel
+  // with its breath without tying down an additional enemy.
+  const paired = new Set(pairs.map(([, a]) => a))
+  for (let n = 0; n < 2; n++) {
+    const strikes = pairs.filter(([u, a]) => u.hp > 0 && a.hp > 0)
+    if (!strikes.length) break
+    const attacks = [...strikes]
+    for (const a of s.allies) {
+      if (paired.has(a) || a.hp <= 0) continue
+      const opponent = strikes.find(([u]) => Math.abs(a.d - u.d) < 3.75 + a.u - 3)
+      if (opponent) attacks.push([opponent[0], a])
+    }
+    for (const [u, a] of strikes) {
+      a.swing = clock
+      if (!u.stop) u.swing = clock
+    }
+    await wait(160)
+    for (const [u, a] of attacks) {
+      let dmg = [12, 26, 49][a.u - 3] * a.mult * (1 + s.gift[5] * 0.4)
+      if (profile.breed === 1) {
+        u.frost = true
+        dmg *= 0.9
+      }
+      if (profile.breed === 2 && u.u > 0) dmg *= 1.5
+      hurt(u, dmg)
+      if (a.u === 5 || (profile.breed === 0 && a.u === 4))
+        for (const v of living()) if (v !== u && Math.abs(v.d - u.d) < 1.45) hurt(v, dmg * 0.4)
+      if (!paired.has(a)) emit(pos(a), ['#60caff', '#a9fdff', '#87ff77'][profile.breed], '', pos(u), 4)
+    }
+    for (const [u, a] of strikes) {
+      if (!u.stop) hurt(a, [7, 13, 25][u.u])
+      const [x, y] = pos(u),
+        [X, Y] = pos(a)
+      emit([(x + X) / 2, (y + Y) / 2 - 32], '#ffb347', '', null, 8)
+    }
+    play('hit')
+    await wait(360)
+  }
+  const held = new Set()
+  for (const [u, a] of pairs) {
+    delete u.swing
+    delete a.swing
+    if (a.hp > 0 && u.hp > 0 && !u.frost) held.add(a)
+    else {
+      delete u.opponent
+      delete a.slot
+      delete u.slot
+    }
+  }
+  // Expiry cannot release an opponent in the middle of a duel.
+  for (const a of s.allies) a.age = (a.age || 0) + 1
+  s.allies = s.allies.filter((a) => a.hp > 0 && (a.age < 4 || held.has(a)))
+}
+
 async function fight() {
   if (busy || s.result) return
   busy = true
@@ -780,35 +977,7 @@ async function fight() {
     if (fired) await wait(475)
   }
   await wait(250)
-  let guards = gates()
-    .filter(([g]) => g.t === 4)
-    .sort((a, b) => sites[a[1]][2] - sites[b[1]][2])
-  let clash = false
-  for (let u of living()) {
-    let speed = u.u === 2 ? 3 : u.u === 1 ? 4 : [2, 6].includes(((s.level - 1) % 10) + 1) ? 6 : 5
-    let target = u.d + (u.stop ? 0 : speed)
-    for (let [g, i] of guards) {
-      let d = sites[i][2],
-        pair = s.gates[i].pair
-      if (g.blocks <= 0 || u.d > d || target < d) continue
-      g.blocks -= u.u === 2 ? 2 : 1
-      target = d - 0.2
-      g.used++
-      profile.used[4]++
-      charge(2)
-      clash = true
-      if (branch(g, 2) || pair === '34') spawn(d, 4)
-      u.wallDmg = 32 * g.damage * (pair === '24' ? 1.5 : 1)
-      break
-    }
-    move(u, target, 920)
-  }
-  for (let a of s.allies) {
-    let nearest = living()
-      .filter((u) => u.d <= a.d + 3)
-      .sort((a, b) => b.d - a.d)[0]
-    move(a, Math.max(0, Math.min(a.d, Math.max(a.d - 4, (nearest?.d || 0) + 0.72 + (a.id % 4) * 0.53))), 920)
-  }
+  const { pairs, clash } = march()
   await wait(930)
   if (clash) play('boom')
   for (let u of living())
@@ -830,34 +999,7 @@ async function fight() {
           emit(pos(a), colors[5], '进化')
         }
     }
-  for (let n = 0; n < 2; n++) {
-    let active = false
-    for (let a of s.allies.filter((a) => a.hp > 0)) {
-      let target = living()
-        .filter((u) => Math.abs(a.d - u.d) < 3.75 + (a.u - 3))
-        .sort((p, q) => q.d - p.d)[0]
-      if (!target) continue
-      active = true
-      let dmg = [12, 26, 49][a.u - 3] * a.mult * (1 + s.gift[5] * 0.4)
-      if (profile.breed === 1) {
-        target.frost = true
-        dmg *= 0.9
-      }
-      if (profile.breed === 2 && target.u > 0) dmg *= 1.5
-      hurt(target, dmg)
-      if (a.u === 5 || (profile.breed === 0 && a.u === 4))
-        for (let v of living()) if (v !== target && Math.abs(v.d - target.d) < 1.45) hurt(v, dmg * 0.4)
-      if (a.hp > 0) a.hp -= [7, 13, 25][target.u]
-      emit(pos(a), ['#60caff', '#a9fdff', '#87ff77'][profile.breed], '', pos(target), 6)
-    }
-    if (active) {
-      play('hit')
-      await wait(390)
-    }
-  }
-  // 孵化出的飞龙只在战场停留四回合
-  for (let a of s.allies) a.age = (a.age || 0) + 1
-  s.allies = s.allies.filter((a) => a.hp > 0 && a.age < 4)
+  await melee(pairs)
   // 城堡弩光可清理漏网的残敌
   for (let i = 0; i < 2; i++) {
     let u = living()
@@ -892,7 +1034,9 @@ async function fight() {
   s.power = false
   s.foes = living()
   charge(9)
+  const engaged = new Set(s.foes.map((u) => u.opponent).filter(Boolean))
   for (let u of [...s.allies, ...s.foes]) {
+    if (!u.opponent && !engaged.has(u.id)) delete u.slot
     delete u.t
     delete u.flash
     delete u.from
@@ -1290,7 +1434,7 @@ function showHelp() {
   scene = 'help'
   box(
     '守城指南',
-    '<div style="text-align:left"><p><b class="yellow">布阵</b>　选门再点 ＋，或拖门到空位。点击门可升星、移动或拆除。行动力每回合恢复 3 点，最多保留 6 点。</p><p><b class="yellow">战斗</b>　点击结束回合自动交战。敌军沿小路进攻，攻城后退回继续进攻。打完八波，消灭所有敌军才算获胜。</p><p><b class="yellow">推荐组合</b>　入口放黑洞门，路中放进化门，在进化门下游放召唤门。幼龙逆向前进，穿门变强。</p><p><b class="yellow">成长</b>　养成界面可永久升级，战场升星只在本局有效。门升至三星后可融合。左下方蓄满后点击「万门齐开」，敌人停步、所有门发动两次。</p></div><div class="row">' +
+    '<div style="text-align:left"><p><b class="yellow">布阵</b>　选门再点 ＋，或拖门到空位。点击门可升星、移动或拆除。行动力每回合恢复 3 点，最多保留 6 点。</p><p><b class="yellow">战斗</b>　每条龙拦住一名敌人，每回合交手两次。双方存活就原地续战，胜者下回合继续前进。未被拦住的敌人照常推进。消灭八波敌军获胜。</p><p><b class="yellow">推荐组合</b>　入口放黑洞门，路中放进化门，在进化门下游放召唤门。幼龙逆向前进，穿门变强。</p><p><b class="yellow">成长</b>　养成界面可永久升级，战场升星只在本局有效。门升至三星后可融合。左下方蓄满后点击「万门齐开」，敌人停步、所有门发动两次。</p></div><div class="row">' +
       btn('close', '知道了') +
       '</div>',
   )
